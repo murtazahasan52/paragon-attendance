@@ -30,7 +30,7 @@ import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -1003,12 +1003,22 @@ async def delete_advance(adv_id: str):
 
 
 # ================================================================ payroll / salary slips
-async def compute_row(emp: dict, month: str, calc: dict, att: Dict[str, str], override) -> dict:
+async def compute_row(emp: dict, month: str, calc: dict, att: Dict[str, str], override,
+                      work_dates: Optional[List[str]] = None, blank_as: str = "") -> dict:
     sal = salary_for(emp, month)
     present = sum(1 for s in att.values() if s == "P")
     half = sum(1 for s in att.values() if s == "H")
     absent = sum(1 for s in att.values() if s == "A")
     marked = sum(STATUS_VALUE.get(s, 0) for s in att.values())
+    # blank = working days (not Sunday / holiday, not in the future, from joining date) left unmarked
+    join = (emp.get("join_date") or "")[:10]
+    blank = sum(1 for d in (work_dates or []) if d not in att and (not join or d >= join))
+    blank_as = blank_as if blank_as in ("A", "P") else ""
+    if blank and blank_as == "A":
+        absent += blank
+    elif blank and blank_as == "P":
+        present += blank
+        marked += blank
     days_worked = float(override) if override is not None else marked
     rate = daily_rate(sal["monthly_salary"], calc["working_days"])
     absent_rate, absent_deduction = None, 0
@@ -1028,7 +1038,17 @@ async def compute_row(emp: dict, month: str, calc: dict, att: Dict[str, str], ov
             "present": present, "half_days": half, "absent": absent, "marked_days": marked,
             "override": override, "days_worked": days_worked, "daily_rate": rate_show, "gross": gross,
             "absent_rate": absent_rate, "absent_deduction": absent_deduction,
+            "blank_days": blank, "blank_as": blank_as,
             "advance_outstanding": adv["outstanding"], "suggested_deduction": round(suggested, 2)}
+
+
+async def month_work_dates(month: str) -> List[str]:
+    """Working days of the month up to today: not Sunday and not a paid holiday."""
+    y, m, days = month_days(month)
+    ys = await get_year_settings(y)
+    hol = {h["date"] for h in ys["holidays"]}
+    today = today_ist()
+    return [d.isoformat() for d in days if d.weekday() != 6 and d.isoformat() not in hol and d.isoformat() <= today]
 
 
 async def month_context(month: str):
@@ -1047,6 +1067,7 @@ async def month_context(month: str):
 @api.get("/payroll", dependencies=AUTH)
 async def payroll(month: str):
     calc, wim, att, overrides = await month_context(month)
+    work_dates = await month_work_dates(month)
     slips = {s["employee_id"]: clean(s) async for s in db.slips.find({"month": month})}
     drafts = {d["employee_id"]: d["advance_deduction"] async for d in db.drafts.find({"month": month})}
     rows = []
@@ -1057,7 +1078,7 @@ async def payroll(month: str):
             continue
         if not e.get("active", True) and e["id"] not in att and e["id"] not in overrides:
             continue
-        r = await compute_row(e, month, calc, att.get(e["id"], {}), overrides.get(e["id"]))
+        r = await compute_row(e, month, calc, att.get(e["id"], {}), overrides.get(e["id"]), work_dates)
         r["advance_deduction"] = drafts.get(e["id"], r["suggested_deduction"])
         r["net"] = round(r["gross"] - r["advance_deduction"], 2)
         r["generated"] = False
@@ -1094,14 +1115,18 @@ class GenerateIn(BaseModel):
     employee_ids: List[str] = []  # empty = everyone not yet generated
     deductions: Dict[str, float] = {}
     round_off: Dict[str, float] = {}  # employee_id -> amount added to net pay (e.g. +6 or -4) to make it a round figure
+    blank_as: Dict[str, str] = {}  # employee_id -> "A" (absent) / "P" (present) / "" (leave blank) for unmarked days
+    payments: Dict[str, Dict[str, Any]] = {}  # employee_id -> {"amount": actual amount paid, "mode": Cash/Bank/UPI/Cheque, "ref": ""}
     send_whatsapp: bool = True
 
 
 async def generate_slips(month: str, employee_ids: List[str], deductions: Dict[str, float], send: bool,
                          skip_empty: bool = False, bg: Optional[BackgroundTasks] = None,
-                         round_off: Optional[Dict[str, float]] = None) -> dict:
-    round_off = round_off or {}
+                         round_off: Optional[Dict[str, float]] = None, blank_as: Optional[Dict[str, str]] = None,
+                         payments: Optional[Dict[str, Dict[str, Any]]] = None) -> dict:
+    round_off, blank_as, payments = round_off or {}, blank_as or {}, payments or {}
     calc, wim, att, overrides = await month_context(month)
+    work_dates = await month_work_dates(month)
     done = {s["employee_id"] async for s in db.slips.find({"month": month})}
     drafts = {d["employee_id"]: d["advance_deduction"] async for d in db.drafts.find({"month": month})}
     created, errors = [], []
@@ -1111,7 +1136,8 @@ async def generate_slips(month: str, employee_ids: List[str], deductions: Dict[s
             continue
         if not employee_ids and not e.get("active", True) and e["id"] not in att and e["id"] not in overrides:
             continue
-        r = await compute_row(e, month, calc, att.get(e["id"], {}), overrides.get(e["id"]))
+        r = await compute_row(e, month, calc, att.get(e["id"], {}), overrides.get(e["id"]), work_dates,
+                              blank_as.get(e["id"], ""))
         if skip_empty and r["salary_type"] != "fixed" and r["days_worked"] == 0:
             continue  # auto-run: nobody with zero attendance gets a zero slip
         ded = deductions.get(e["id"], drafts.get(e["id"], r["suggested_deduction"]))
@@ -1124,8 +1150,22 @@ async def generate_slips(month: str, employee_ids: List[str], deductions: Dict[s
         if abs(adj) >= 100 or r["gross"] - ded + adj < 0:
             errors.append(f"{e['name']}: round off must be less than Rs. 100")
             continue
+        net = round(r["gross"] - ded + adj, 2)
+        # actual amount paid: may differ from net (e.g. net 12,200 but 14,000 paid). The difference is only
+        # recorded on the slip; it is NOT added to or taken from the employee's advance.
+        pay = payments.get(e["id"]) or {}
+        try:
+            paid = round(float(pay.get("amount")), 2) if pay.get("amount") not in (None, "") else net
+        except (TypeError, ValueError):
+            errors.append(f"{e['name']}: amount paid is not a number")
+            continue
+        if paid < 0:
+            errors.append(f"{e['name']}: amount paid cannot be negative")
+            continue
         slip = {**r, "id": str(uuid.uuid4()), "month": month, "period": f"{month}-01 to {month_days(month)[2][-1].isoformat()}",
-                "calc": calc, "advance_deduction": ded, "round_off": adj, "net": round(r["gross"] - ded + adj, 2),
+                "calc": calc, "advance_deduction": ded, "round_off": adj, "net": net,
+                "paid_amount": paid, "paid_diff": round(paid - net, 2),
+                "pay_mode": str(pay.get("mode") or "")[:30], "pay_ref": str(pay.get("ref") or "")[:60],
                 "advance_balance_after": round(r["advance_outstanding"] - ded, 2),
                 "generated_at": now_ist().isoformat(timespec="seconds"), "wa_status": "not sent"}
         await db.slips.insert_one(dict(slip))
@@ -1139,6 +1179,19 @@ async def generate_slips(month: str, employee_ids: List[str], deductions: Dict[s
     return {"created": len(created), "errors": errors}
 
 
+def pay_text(sl: dict) -> str:
+    """'; paid Rs 14,000 by Cash (extra Rs 1,800)' when an actual payment was recorded."""
+    if sl.get("paid_amount") is None:
+        return ""
+    t = f"; paid {fmt_inr(sl['paid_amount'])}"
+    if sl.get("pay_mode"):
+        t += f" by {sl['pay_mode']}" + (f" ({sl['pay_ref']})" if sl.get("pay_ref") else "")
+    d = sl.get("paid_diff") or 0
+    if abs(d) >= 0.01:
+        t += f" ({'extra' if d > 0 else 'less'} {fmt_inr(abs(d))})"
+    return t
+
+
 def slip_values(sl: dict, company: str) -> List:
     c = sl["calc"]
     fixed = sl["salary_type"] == "fixed"
@@ -1150,7 +1203,7 @@ def slip_values(sl: dict, company: str) -> List:
         f"{sl['days_worked']:g}", sl["present"], sl["half_days"], sl["absent"],
         fmt_inr(sl["gross"]), fmt_inr(sl["advance_deduction"]),
         fmt_inr(sl["net"]) + (f" (round off {'+' if sl.get('round_off', 0) > 0 else '-'}{fmt_inr(abs(sl['round_off']))})"
-                              if sl.get("round_off") else ""),
+                              if sl.get("round_off") else "") + pay_text(sl),
         fmt_inr(sl["advance_balance_after"]), company,
     ]
 
@@ -1174,7 +1227,8 @@ async def send_slip_messages(slip_ids: List[str]):
 async def generate(body: GenerateIn, bg: BackgroundTasks):
     # serverless: send inside the request (background work may be frozen after the response)
     return await generate_slips(body.month, body.employee_ids, body.deductions, body.send_whatsapp,
-                                bg=None if SERVERLESS else bg, round_off=body.round_off)
+                                bg=None if SERVERLESS else bg, round_off=body.round_off,
+                                blank_as=body.blank_as, payments=body.payments)
 
 
 @api.post("/slips/{slip_id}/send", dependencies=AUTH)

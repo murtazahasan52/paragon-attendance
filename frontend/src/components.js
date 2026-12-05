@@ -62,6 +62,7 @@ export function SlipView({ row, calc, company, month, onBack, actions }) {
           <tbody>
             <tr><td>Present</td><td>{row.present}</td><td>Half days</td><td>{row.half_days}</td></tr>
             <tr><td>Absent</td><td>{row.absent}</td><td>Days worked</td><td><b>{row.days_worked}</b>{row.override != null && " (entered manually)"}</td></tr>
+            {row.blank_days > 0 && <tr><td>Not marked</td><td>{row.blank_days} days{row.blank_as === "A" ? " (counted as absent)" : row.blank_as === "P" ? " (counted as present)" : row.generated ? " (left blank)" : " (choose when generating)"}</td><td></td><td></td></tr>}
           </tbody>
         </table>
         <table className="formula">
@@ -82,6 +83,10 @@ export function SlipView({ row, calc, company, month, onBack, actions }) {
           </tbody>
         </table>
         <div className="net">Net salary payable: <b>{inr(row.net)}</b></div>
+        {row.paid_amount != null && <table className="formula"><tbody>
+          <tr><td>Amount paid</td><td>{row.pay_mode || ""}{row.pay_ref ? ` · ${row.pay_ref}` : ""}</td><td><b>{inr(row.paid_amount)}</b></td></tr>
+          {Math.abs(row.paid_diff || 0) >= 0.01 && <tr><td>{row.paid_diff > 0 ? "Extra paid" : "Paid less"}</td><td>Not adjusted in advance</td><td>{inr(Math.abs(row.paid_diff))}</td></tr>}
+        </tbody></table>}
         <div className="muted small r">Advance balance after this slip: {inr(row.advance_balance_after ?? (row.advance_outstanding - row.advance_deduction))}</div>
         <div className="sign"><div>Employee signature</div><div>Authorised signatory</div></div>
       </div>
