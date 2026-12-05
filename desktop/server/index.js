@@ -4,7 +4,7 @@
  * so nothing else (MongoDB, Python) has to be installed.
  *
  * Salary rule: daily rate = monthly x 12 / (days in year - Sundays - paid holidays)
- * Fixed-salary employees get monthly salary minus absent days x (monthly salary / 26).
+ * Fixed-salary employees: 2 absent days free, each absent day after that deducted at monthly salary / 26.
  */
 "use strict";
 const fs = require("fs");
@@ -294,12 +294,13 @@ async function computeRow(emp, month, calc, att, override) {
   const daysWorked = override !== undefined && override !== null ? Number(override) : marked;
   const rate = dailyRate(sal.monthly_salary, calc.working_days);
   let gross, rateShow;
-  let absentRate = null, absentDeduction = 0;
+  let absentRate = null, absentDeduction = 0, deductDays = 0;
   if (sal.salary_type === "fixed") {
     // fixed salary: deduct each absent day at monthly salary / 26
     const ms = Number(sal.monthly_salary);
     absentRate = r2(ms / 26);
-    absentDeduction = Math.min(Math.round(absent * ms / 26), Math.round(ms));
+    deductDays = Math.max(0, absent - 2); // 2 absent days allowed
+    absentDeduction = Math.min(Math.round(deductDays * ms / 26), Math.round(ms));
     gross = Math.round(ms) - absentDeduction; rateShow = null;
   }
   else { gross = Math.round(daysWorked * rate); rateShow = r2(rate); }
@@ -309,7 +310,8 @@ async function computeRow(emp, month, calc, att, override) {
     employee_id: emp.id, name: emp.name, code: emp.code || "", designation: emp.designation || "", phone: emp.phone || "",
     salary_type: sal.salary_type, monthly_salary: Number(sal.monthly_salary), salary_effective_from: sal.effective_from || "",
     present, half_days: half, absent, marked_days: marked, override: override ?? null, days_worked: daysWorked,
-    daily_rate: rateShow, gross, absent_rate: absentRate, absent_deduction: absentDeduction, advance_outstanding: adv.outstanding, suggested_deduction: r2(suggested),
+    daily_rate: rateShow, gross, absent_rate: absentRate, absent_deduction: absentDeduction, deduct_days: deductDays,
+    free_absent: sal.salary_type === "fixed" ? 2 : 0, advance_outstanding: adv.outstanding, suggested_deduction: r2(suggested),
   };
 }
 async function monthContext(month) {
@@ -356,7 +358,7 @@ async function generateSlips(month, employeeIds, deductions, send, skipEmpty = f
 function slipValues(sl, company) {
   const c = sl.calc, fixed = sl.salary_type === "fixed";
   return [sl.name, monthLabel(sl.month), fmtInr(sl.monthly_salary),
-    fixed ? `Fixed monthly salary, absent deduction ${sl.absent || 0} x ${fmtInr(sl.absent_rate || 0)} (salary / 26) = ${fmtInr(sl.absent_deduction || 0)}`
+    fixed ? `Fixed monthly salary, absent ${sl.absent || 0} - ${sl.free_absent ?? 0} allowed = ${sl.deduct_days ?? sl.absent ?? 0} days x ${fmtInr(sl.absent_rate || 0)} (salary / 26) = ${fmtInr(sl.absent_deduction || 0)} deducted`
       : `${c.days_in_year} - ${c.sundays} Sundays - ${c.paid_holidays} holidays = ${c.working_days} days`,
     fixed ? fmtInr(sl.absent_rate || 0) : fmtInr(sl.daily_rate), String(sl.days_worked), sl.present, sl.half_days, sl.absent,
     fmtInr(sl.gross), fmtInr(sl.advance_deduction), fmtInr(sl.net), fmtInr(sl.advance_balance_after), company];

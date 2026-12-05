@@ -6,7 +6,7 @@ Salary rule (per-day salaried employees):
     x2 yearly salary        = monthly salary * 12
     x3 daily rate           = x2 / x1
     x4 month salary         = days worked * x3
-Fixed-salary employees get their monthly salary minus absent days x (monthly salary / 26).
+Fixed-salary employees get 2 absent days free; each absent day after that is deducted at monthly salary / 26.
 Salary month = 1st to last day of the month. Salary day = 5th of next month (configurable).
 
 WhatsApp via Interakt (approved templates):
@@ -359,6 +359,7 @@ def year_calc(settings: dict) -> dict:
 
 
 FIXED_DIVISOR = 26  # fixed-salary employees: one absent day = monthly salary / 26
+FIXED_FREE_ABSENT = 2  # fixed-salary employees: first 2 absent days in a month are not deducted
 
 
 def daily_rate(monthly_salary: float, working_days: int) -> float:
@@ -1021,11 +1022,12 @@ async def compute_row(emp: dict, month: str, calc: dict, att: Dict[str, str], ov
         marked += blank
     days_worked = float(override) if override is not None else marked
     rate = daily_rate(sal["monthly_salary"], calc["working_days"])
-    absent_rate, absent_deduction = None, 0
+    absent_rate, absent_deduction, deduct_days = None, 0, 0
     if sal["salary_type"] == "fixed":
-        # fixed salary: deduct each absent day at monthly salary / 26
+        # fixed salary: 2 absent days free, every absent day after that deducted at monthly salary / 26
         absent_rate = round(float(sal["monthly_salary"]) / FIXED_DIVISOR, 2)
-        absent_deduction = min(round(absent * float(sal["monthly_salary"]) / FIXED_DIVISOR), round(float(sal["monthly_salary"])))
+        deduct_days = max(0, absent - FIXED_FREE_ABSENT)
+        absent_deduction = min(round(deduct_days * float(sal["monthly_salary"]) / FIXED_DIVISOR), round(float(sal["monthly_salary"])))
         gross, rate_show = round(float(sal["monthly_salary"])) - absent_deduction, None
     else:
         gross, rate_show = round(days_worked * rate), round(rate, 2)
@@ -1037,7 +1039,8 @@ async def compute_row(emp: dict, month: str, calc: dict, att: Dict[str, str], ov
             "salary_effective_from": sal.get("effective_from", ""),
             "present": present, "half_days": half, "absent": absent, "marked_days": marked,
             "override": override, "days_worked": days_worked, "daily_rate": rate_show, "gross": gross,
-            "absent_rate": absent_rate, "absent_deduction": absent_deduction,
+            "absent_rate": absent_rate, "absent_deduction": absent_deduction, "deduct_days": deduct_days,
+            "free_absent": FIXED_FREE_ABSENT if sal["salary_type"] == "fixed" else 0,
             "blank_days": blank, "blank_as": blank_as,
             "advance_outstanding": adv["outstanding"], "suggested_deduction": round(suggested, 2)}
 
@@ -1197,7 +1200,7 @@ def slip_values(sl: dict, company: str) -> List:
     fixed = sl["salary_type"] == "fixed"
     return [
         sl["name"], month_label(sl["month"]), fmt_inr(sl["monthly_salary"]),
-        (f"Fixed monthly salary, absent deduction {sl.get('absent', 0)} x {fmt_inr(sl.get('absent_rate') or 0)} (salary / 26) = {fmt_inr(sl.get('absent_deduction') or 0)}"
+        (f"Fixed monthly salary, absent {sl.get('absent', 0)} - {sl.get('free_absent', 0)} allowed = {sl.get('deduct_days', sl.get('absent', 0))} days x {fmt_inr(sl.get('absent_rate') or 0)} (salary / 26) = {fmt_inr(sl.get('absent_deduction') or 0)} deducted"
          if fixed else f"{c['days_in_year']} - {c['sundays']} Sundays - {c['paid_holidays']} holidays = {c['working_days']} days"),
         (fmt_inr(sl.get("absent_rate") or 0) if fixed else fmt_inr(sl["daily_rate"])),
         f"{sl['days_worked']:g}", sl["present"], sl["half_days"], sl["absent"],

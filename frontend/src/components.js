@@ -75,7 +75,7 @@ export function SlipView({ row, calc, company, month, onBack, actions }) {
             {fixed && <>
               <tr><td>Fixed monthly salary</td><td></td><td>{inr(row.monthly_salary)}</td></tr>
               <tr><td>Per day (for absent)</td><td>{inr(row.monthly_salary)} ÷ 26</td><td>{inr(row.absent_rate ?? row.monthly_salary / 26)}</td></tr>
-              <tr><td>Less: absent deduction</td><td>{row.absent} days × {inr(row.absent_rate ?? row.monthly_salary / 26)}</td><td>− {inr(row.absent_deduction ?? 0)}</td></tr>
+              <tr><td>Less: absent deduction</td><td>({row.absent} absent − {row.free_absent ?? 0} allowed) = {row.deduct_days ?? row.absent} days × {inr(row.absent_rate ?? row.monthly_salary / 26)}</td><td>− {inr(row.absent_deduction ?? 0)}</td></tr>
               <tr><td>Gross salary</td><td>{inr(row.monthly_salary)} − {inr(row.absent_deduction ?? 0)}</td><td>{inr(row.gross)}</td></tr>
             </>}
             <tr><td>Less: advance deduction</td><td>Advance outstanding before this slip: {inr(row.advance_outstanding)}</td><td>− {inr(row.advance_deduction)}</td></tr>

@@ -30,7 +30,7 @@ export default function Salary({ month }) {
   // Step 1: open the window that asks advance deductions and round off
   const generate = (ids) => {
     const rows = p.rows.filter((r) => !r.generated && (!ids.length || ids.includes(r.employee_id)));
-    if (rows.length) setAsk(rows);
+    if (rows.length) { setSlip(null); setAsk(rows); }
   };
   // Step 2: called by the window once everything is answered
   const doGenerate = async (rows, deductions, roundOff, blankAs, payments) => {
@@ -110,7 +110,12 @@ export default function Salary({ month }) {
                 <td data-label="Monthly" className="r">{inr(r.monthly_salary)}</td>
                 <td data-label="P / H / A" className="r nowrap">{r.present} / {r.half_days} / {r.absent}{!r.generated && r.blank_days > 0 && <div className="small" style={{ color: "#b45309" }}>{r.blank_days} not marked</div>}</td>
                 <td data-label="Days worked" className="r">{r.days_worked}{r.override != null && <span className="tag mini" title="Entered manually">M</span>}</td>
-                <td data-label="Daily rate" className="r">{r.daily_rate != null ? inr(r.daily_rate) : (r.absent_deduction ? <span title={`${r.absent} absent × ${inr(r.absent_rate)} (salary ÷ 26)`}>− {inr(r.absent_deduction)}</span> : "—")}</td>
+                <td data-label="Daily rate" className="r">
+                  {r.daily_rate != null ? <>{inr(r.daily_rate)}<div className="muted small nowrap">{inr(r.monthly_salary)} × 12 ÷ {p.calc.working_days}</div><div className="muted small nowrap">{r.days_worked} × {inr(r.daily_rate)}</div></>
+                    : <>{inr(r.absent_rate ?? r.monthly_salary / 26)}<div className="muted small nowrap">{inr(r.monthly_salary)} ÷ 26</div>
+                      <div className="muted small nowrap">{r.absent} absent − {r.free_absent ?? 2} allowed = {r.deduct_days ?? Math.max(0, r.absent - 2)} × {inr(r.absent_rate ?? r.monthly_salary / 26)}</div>
+                      {!!r.absent_deduction && <div className="small nowrap" style={{ color: "#b91c1c" }}>− {inr(r.absent_deduction)}</div>}</>}
+                </td>
                 <td data-label="Gross" className="r">{inr(r.gross)}</td>
                 <td data-label="Advance due" className="r">{r.advance_outstanding ? inr(r.advance_outstanding) : "—"}</td>
                 <td data-label="Advance deduction" className="r">
@@ -125,6 +130,7 @@ export default function Salary({ month }) {
                 <td data-label="Status">{r.generated ? <><span className="tag ok">Generated</span> <WaBadge status={r.wa_status} /></> : <span className="tag muted-tag">Draft</span>}</td>
                 <td className="r nowrap no-print card-actions">
                   <button className="btn sm" onClick={() => setSlip(r.employee_id)}>{r.generated ? "Slip" : "Preview"}</button>
+                  {!r.generated && <>{" "}<button className="btn sm primary" disabled={busy} onClick={() => generate([r.employee_id])}>Generate</button></>}
                 </td>
               </tr>
             ))}
@@ -165,7 +171,7 @@ function GenerateDialog({ rows, month, send, onCancel, onConfirm }) {
     const b = r.blank_days || 0, as = blankAs[r.employee_id];
     if (!b || !as || as === "skip") return r.gross;
     const ms = Number(r.monthly_salary);
-    if (r.salary_type === "fixed") return as === "A" ? Math.round(ms) - Math.min(Math.round((r.absent + b) * ms / 26), Math.round(ms)) : r.gross;
+    if (r.salary_type === "fixed") return as === "A" ? Math.round(ms) - Math.min(Math.round(Math.max(0, r.absent + b - (r.free_absent ?? 2)) * ms / 26), Math.round(ms)) : r.gross;
     return as === "P" ? Math.round((r.days_worked + b) * (r.daily_rate || 0)) : r.gross;
   };
   const dedOf = (r) => (r.advance_outstanding > 0 ? Number(ded[r.employee_id] || 0) : 0);
@@ -197,7 +203,7 @@ function GenerateDialog({ rows, month, send, onCancel, onConfirm }) {
     <Modal title={`Generate ${rows.length} salary slip${rows.length === 1 ? "" : "s"}: ${monthLabel(month)}`} onClose={onCancel} wide>
       {blankRows.length > 0 && <>
         <h4 className="gen-h">{num()}Days not marked</h4>
-        <p className="muted small">These employees have working days (not Sunday / holiday) with no attendance marked. How should they be counted? Fixed salary: absent days are deducted at salary ÷ 26.</p>
+        <p className="muted small">These employees have working days (not Sunday / holiday) with no attendance marked. How should they be counted? Fixed salary: 2 absent days are allowed, the rest are deducted at salary ÷ 26.</p>
         <table className="grid-table gen-table">
           <thead><tr><th>Name</th><th>Type</th><th className="r">Not marked</th><th>Count as</th><th className="r">Gross</th></tr></thead>
           <tbody>{blankRows.map((r) => {
