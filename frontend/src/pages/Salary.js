@@ -5,6 +5,7 @@ import { Modal, SlipView, WaBadge } from "../components";
 export default function Salary({ month }) {
   const [p, setP] = useState(null);
   const [slip, setSlip] = useState(null);
+  const [sheet, setSheet] = useState(false); // simple sheet: name, present, absent, days, gross
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -74,6 +75,41 @@ export default function Salary({ month }) {
         </> : <button className="btn" onClick={() => generate([row.employee_id])}>Generate this slip</button>} />
     );
   }
+  if (sheet) {
+    const t = (k) => p.rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+    const sheetCsv = () => {
+      const head = ["Sr", "Name", "Present", "Half days", "Absent", "Days worked", "Gross"];
+      const lines = p.rows.map((r, i) => [i + 1, r.name, r.present, r.half_days, r.absent, r.days_worked, r.gross]);
+      lines.push(["", "Total", t("present"), t("half_days"), t("absent"), t("days_worked"), t("gross")]);
+      downloadFile(`Paragon-Attendance-Gross-${month}.csv`, "text/csv", [head, ...lines].map((l) => l.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n"));
+    };
+    return (
+      <div>
+        <div className="toolbar no-print">
+          <button className="btn" onClick={() => setSheet(false)}>← Back</button>
+          <div className="row-inline">
+            <button className="btn" onClick={sheetCsv}>Export Excel (CSV)</button>
+            <button className="btn primary" onClick={() => printPage(`Attendance and gross ${monthLabel(month)}`)}>Print / Save PDF</button>
+          </div>
+        </div>
+        <div className="card print-area">
+          <div className="slip-head">
+            <div className="brand big">{(p.company_name || "Paragon").toUpperCase()}</div>
+            <div>Attendance &amp; gross salary sheet, {monthLabel(month)}</div>
+          </div>
+          <table className="grid-table">
+            <thead><tr><th>Sr</th><th>Name</th><th className="r">Present</th><th className="r">Half days</th><th className="r">Absent</th><th className="r">Days worked</th><th className="r">Gross</th></tr></thead>
+            <tbody>{p.rows.map((r, i) => (
+              <tr key={r.employee_id}><td>{i + 1}</td><td><b>{r.name}</b></td><td className="r">{r.present}</td><td className="r">{r.half_days}</td>
+                <td className="r">{r.absent}</td><td className="r">{r.days_worked}</td><td className="r"><b>{inr(r.gross)}</b></td></tr>
+            ))}</tbody>
+            <tfoot><tr><td></td><td><b>Total ({p.rows.length} employees)</b></td><td className="r"><b>{t("present")}</b></td><td className="r"><b>{t("half_days")}</b></td>
+              <td className="r"><b>{t("absent")}</b></td><td className="r"><b>{t("days_worked")}</b></td><td className="r"><b>{inr(t("gross"))}</b></td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+    );
+  }
   const pending = p.rows.filter((r) => !r.generated);
   return (
     <div>
@@ -85,6 +121,7 @@ export default function Salary({ month }) {
       <div className="toolbar no-print">
         <label className="check inline"><input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} /> Send slip to employee on WhatsApp</label>
         <div className="row-inline">
+          <button className="btn" onClick={() => setSheet(true)}>Attendance &amp; gross sheet</button>
           <button className="btn" onClick={csv}>Export Excel (CSV)</button>
           <button className="btn" onClick={() => printPage(`Salary sheet ${monthLabel(month)}`)}>Print sheet</button>
           <button className="btn primary" disabled={busy || !pending.length} onClick={() => generate([])}>

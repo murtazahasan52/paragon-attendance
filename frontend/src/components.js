@@ -67,27 +67,18 @@ export function SlipView({ row, calc, company, month, onBack, actions }) {
         </table>
         <table className="formula">
           <tbody>
-            {!fixed && <>
-              <tr><td>Working days in {c.year}</td><td>{c.days_in_year} − {c.sundays} Sundays − {c.paid_holidays} holidays</td><td>{c.working_days}</td></tr>
-              <tr><td>Daily salary</td><td>{inr(row.monthly_salary)} × 12 ÷ {c.working_days}</td><td>{inr(row.daily_rate)}</td></tr>
-              <tr><td>Gross salary</td><td>{row.days_worked} days × {inr(row.daily_rate)}</td><td>{inr(row.gross)}</td></tr>
-            </>}
-            {fixed && <>
-              <tr><td>Fixed monthly salary</td><td></td><td>{inr(row.monthly_salary)}</td></tr>
-              <tr><td>Per day (for absent)</td><td>{inr(row.monthly_salary)} ÷ 26</td><td>{inr(row.absent_rate ?? row.monthly_salary / 26)}</td></tr>
-              <tr><td>Less: absent deduction</td><td>({row.absent} absent − {row.free_absent ?? 0} allowed) = {row.deduct_days ?? row.absent} days × {inr(row.absent_rate ?? row.monthly_salary / 26)}</td><td>− {inr(row.absent_deduction ?? 0)}</td></tr>
-              <tr><td>Gross salary</td><td>{inr(row.monthly_salary)} − {inr(row.absent_deduction ?? 0)}</td><td>{inr(row.gross)}</td></tr>
-            </>}
-            <tr><td>Less: advance deduction</td><td>Advance outstanding before this slip: {inr(row.advance_outstanding)}</td><td>− {inr(row.advance_deduction)}</td></tr>
-            {!!row.round_off && <tr><td>Round off</td><td></td><td>{row.round_off > 0 ? "+ " : "− "}{inr(Math.abs(row.round_off))}</td></tr>}
+            {fixed && <tr><td>Monthly salary</td><td>{inr(row.monthly_salary)}</td></tr>}
+            {fixed && !!row.absent_deduction && <tr><td>Less: absent deduction ({row.deduct_days ?? row.absent} days)</td><td>− {inr(row.absent_deduction)}</td></tr>}
+            <tr><td>Gross salary</td><td>{inr(row.gross)}</td></tr>
+            {!!row.advance_deduction && <tr><td>Less: advance deduction</td><td>− {inr(row.advance_deduction)}</td></tr>}
+            {!!row.round_off && <tr><td>Round off</td><td>{row.round_off > 0 ? "+ " : "− "}{inr(Math.abs(row.round_off))}</td></tr>}
           </tbody>
         </table>
         <div className="net">Net salary payable: <b>{inr(row.net)}</b></div>
         {row.paid_amount != null && <table className="formula"><tbody>
-          <tr><td>Amount paid</td><td>{row.pay_mode || ""}{row.pay_ref ? ` · ${row.pay_ref}` : ""}</td><td><b>{inr(row.paid_amount)}</b></td></tr>
-          {Math.abs(row.paid_diff || 0) >= 0.01 && <tr><td>{row.paid_diff > 0 ? "Extra paid" : "Paid less"}</td><td>Not adjusted in advance</td><td>{inr(Math.abs(row.paid_diff))}</td></tr>}
+          <tr><td>Amount paid{row.pay_mode ? ` (${row.pay_mode}${row.pay_ref ? " · " + row.pay_ref : ""})` : ""}</td><td><b>{inr(row.paid_amount)}</b></td></tr>
         </tbody></table>}
-        <div className="muted small r">Advance balance after this slip: {inr(row.advance_balance_after ?? (row.advance_outstanding - row.advance_deduction))}</div>
+        {(row.advance_outstanding > 0) && <div className="muted small r">Advance balance after this slip: {inr(row.advance_balance_after ?? (row.advance_outstanding - row.advance_deduction))}</div>}
         <div className="sign"><div>Employee signature</div><div>Authorised signatory</div></div>
       </div>
     </div>
