@@ -110,7 +110,7 @@ export default function Salary({ month }) {
                 <td data-label="Monthly" className="r">{inr(r.monthly_salary)}</td>
                 <td data-label="P / H / A" className="r nowrap">{r.present} / {r.half_days} / {r.absent}</td>
                 <td data-label="Days worked" className="r">{r.days_worked}{r.override != null && <span className="tag mini" title="Entered manually">M</span>}</td>
-                <td data-label="Daily rate" className="r">{r.daily_rate != null ? inr(r.daily_rate) : "—"}</td>
+                <td data-label="Daily rate" className="r">{r.daily_rate != null ? inr(r.daily_rate) : (r.absent_deduction ? <span title={`${r.absent} absent × ${inr(r.absent_rate)} (salary ÷ 26)`}>− {inr(r.absent_deduction)}</span> : "—")}</td>
                 <td data-label="Gross" className="r">{inr(r.gross)}</td>
                 <td data-label="Advance due" className="r">{r.advance_outstanding ? inr(r.advance_outstanding) : "—"}</td>
                 <td data-label="Advance deduction" className="r">
